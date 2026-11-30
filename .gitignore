@@ -1,1 +1,5 @@
-*/__pycache__/*
+# Ignore solution directories anywhere in the repository
+solution/
+
+# Ignore Python bytecode cache directories anywhere
+__pycache__/
