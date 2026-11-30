@@ -5,3 +5,5 @@
 ./wheels/exudyn-1.13.843.dev1-cp313-cp313-linux_x86_64.whl
 numpy
 scipy
+matplotlib
+roboticstoolbox-python
