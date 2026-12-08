@@ -28,7 +28,7 @@ from fahrzeug import parameters as par
 #! Subtask the simulation runs, each one alone, in the order of the TODOs: 'drive' to the approach pose (TODO 1, 2),
 #! 'return' from the approach pose to the start pose [0, 0, 0] (TODO 2), 'grasp' from the approach pose (TODO 3, 4),
 #! 'stateMachine' the whole mission (functionStateMachine, TODO 5). In the lab: always 'stateMachine'.
-runTask = 'drive'
+runTask = 'stateMachine'
 #! Start pose [x in m, y in m, yaw in deg] of the simulation for every runTask, e.g. testStartPose = [-0.5, 0.5, 0.]
 #! to test 'drive' or 'stateMachine' from other places. None: the default start, [0, 0, 0] for 'drive' and
 #! 'stateMachine', ApproachPose (TODO 1) for 'grasp' and 'return'. Yaw in deg here (ApproachPose: rad). In the lab
@@ -45,7 +45,40 @@ showGraspPoses = False
 ##         (names and number of steps are yours; -1 ends the task). Every state you use in
 ##         functionStateMachine needs its name here, e.g.
 ##         stateDriveToTable, statePregrasp, stateGrasp, ..., stateDone = 0, 1, 2, ..., -1
-stateDriveToTable, stateDone = 0, -1
+
+# stateDriveToTable, stateDriveToStart, stateDone = 0, 1, -1
+# i used an enum representation of the states (optional, you can use integers directly in functionStateMachine)
+
+
+
+##### Martin's version of the states 
+from enum import IntEnum, Enum, auto 
+
+
+## myStates Class 
+class MyStates(IntEnum):
+    DriveToTable = 0
+    Pregrasp = auto()
+    CloseGripper = auto()
+    GraspObject = auto()
+    LiftObject = auto()
+    ArmToDrivePose = auto()
+    DriveToStart = auto()
+    Done = -1
+
+
+
+#################################
+
+
+
+
+
+
+
+
+
+
 
 
 def ApproachPose(PosObj):
@@ -64,7 +97,17 @@ def ApproachPose(PosObj):
     ##         the UR5 (850 mm) is given in the task sheet.
     ##         Check in the renderer: frame 'approach' on the floor (showApproachPose); runTask = 'drive' drives
     ##         there with DriveCommand (TODO 2).
-    return [0., 0., 0.]
+
+
+
+####################
+    approachX = PosObj[0] - par.mountPosition[0] - 0.65  # 0.85 m is the reach of the UR5
+    approachY = PosObj[1] - par.mountPosition[1]  # Align with the object's y position
+    approachYaw = 1.5708 # Facing +x of K0
+
+
+####################
+    return [approachX, approachY, approachYaw]
 
 
 def DriveCommand(t, posPlatform, ThetaPlatform, target, driveData):
@@ -81,9 +124,9 @@ def DriveCommand(t, posPlatform, ThetaPlatform, target, driveData):
                       your DriveCommand reads it; a P control needs nothing. Changed in place, not returned; one dict
                       per drive
     Output:
-        v             velocity [vx in m/s, vy in m/s, omega in rad/s] in the local frame of the platform (x forward,
-                      y left); list or array of 3 floats
-        reached       True if the target is reached within par.positionTolerance and par.angleTolerance (bool)
+        v               velocity [vx in m/s, vy in m/s, omega in rad/s] in the local frame of the platform (x forward,
+                        y left); list or array of 3 floats
+        reached         True if the target is reached within par.positionTolerance and par.angleTolerance (bool)
     """
     ## TODO 2: Drive to the target, either with the trajectory planning of exercise sheet 3 (ramp profile,
     ##         max. 0.3 m/s, 0.4 rad/s and 0.3 m/s^2, 0.3 rad/s^2: at the first call, driveData empty, store t
@@ -99,7 +142,30 @@ def DriveCommand(t, posPlatform, ThetaPlatform, target, driveData):
         #optionally computed once here: distance, direction and duration T of the profile
     tau = t - driveData['startTime']                    #time in s since the start of this drive
     #planned pose and velocity of the profile at tau, starting at driveData['startPose']
-    return [0., 0., 0.], False
+
+    v = [0., 0., 0.]                                        #velocity in the local frame of the platform
+    error = [target[0] - posPlatform[0], target[1] - posPlatform[1], target[2] - ThetaPlatform]
+    #check if the target is reached within the tolerances
+    if abs(error[0]) < par.positionTolerance and abs(error[1]) < par.positionTolerance and abs(error[2]) < par.angleTolerance:
+        return [0., 0., 0.], True
+
+
+    
+    else:
+        # P term on the error, rotated to the local frame of the platform
+        Kp = 1.0  # Proportional gain (adjust as needed)
+        v[0] = Kp * (np.cos(-ThetaPlatform) * error[0] - np.sin(-ThetaPlatform) * error[1])  # vx in local frame
+        v[1] = Kp * (np.sin(-ThetaPlatform) * error[0] + np.cos(-ThetaPlatform) * error[1])  # vy in local frame
+        v[2] = Kp * error[2]  # omega in local frame
+        # Limit the velocities to the maximum allowed values
+        v[0] = np.clip(v[0], -0.3, 0.3)  # Limit vx to [-0.3, 0.3] m/s
+        v[1] = np.clip(v[1], -0.3, 0.3)  # Limit vy to [-0.3, 0.3] m/s
+        v[2] = np.clip(v[2], -0.4, 0.4)  # Limit omega to [-0.4, 0.4] rad/s
+
+
+
+        return v, False
+
 
 
 def ArmBasePose(posPlatform, ThetaPlatform):
@@ -108,7 +174,7 @@ def ArmBasePose(posPlatform, ThetaPlatform):
 
     Input:
         posPlatform   position [x, y, z] in m of the platform in K0, z: height of the arm base (numpy array of
-                      shape (3,))
+                        shape (3,))
         ThetaPlatform yaw in rad of the platform (float, in [-pi, pi))
     Output:
         T0Base        4x4 homogeneous transformation (numpy array of shape (4, 4)), lengths in m
@@ -117,8 +183,9 @@ def ArmBasePose(posPlatform, ThetaPlatform):
     ##         at par.mountPosition (x, y) on the platform and turned by par.mountYaw (HTtranslate, HTrotateZ).
     ##         Check in the renderer: frame 'arm base' (showArmBase) must sit on the base of the UR5 and move
     ##         with the platform.
-    return HTtranslate(posPlatform)
 
+    mountPosition = [par.mountPosition[0], par.mountPosition[1], 0.]
+    return HTtranslate(posPlatform) @ HTrotateZ(ThetaPlatform) @ HTtranslate(mountPosition) @ HTrotateZ(par.mountYaw)
 
 def GraspPoses(PosObj):
     """TCP poses in K0 of grasping the object (TODO 4).
@@ -140,9 +207,12 @@ def GraspPoses(PosObj):
     ##         frames 'pregrasp', 'grasp', 'lift' at the object (showGraspPoses); runTask = 'grasp' moves the arm.
     ##         Rotation: the columns of the 3x3 rotation of a pose are the TCP axes x, y, z written in K0 (or a
     ##         product of HTrotateY, HTrotateZ, ...).
-    graspPose = HTtranslate(PosObj)         #position below the marker and rotation of the TCP
-    pregraspPose = graspPose                #moved back along the z axis of the TCP
-    liftPose = graspPose                    #lifted and pulled back
+
+    #! Gripper axis horizontal towards the object, fingers closing horizontally (as the real grasp).
+    graspRotation = HTrotateY(np.pi/2.) @ HTrotateZ(np.pi/2.)
+    graspPose = HTtranslate(np.array(PosObj) - [0., 0., par.graspDistanceBelowMarker]) @ graspRotation
+    pregraspPose = graspPose @ HTtranslate([0., 0., -par.objectApproachDistance])
+    liftPose = HTtranslate(par.objectRetreatOffset) @ graspPose
     return {'pregrasp': pregraspPose, 'grasp': graspPose, 'lift': liftPose}
 
 
@@ -198,20 +268,70 @@ def functionStateMachine(t, posPlatform, ThetaPlatform, PosObj, myState, myDict)
     ##         the platform stands at the approach pose: in the lab PosObj is updated from Vicon after every drive.
     ##         Run it with runTask = 'stateMachine'.
     #myState is the number of the present step (names: top of the file); the first state shows the pattern
+    
     if 'startPose' not in myDict:                   #first call: store what you need later
         myDict['startPose'] = [posPlatform[0], posPlatform[1], ThetaPlatform]
         myDict['approachPose'] = ApproachPose(PosObj)
-    if myState == stateDriveToTable:                    #a drive state stays until the target is reached
+
+
+    if myState == MyStates.DriveToTable:                    #a drive state stays until the target is reached
         v, reached = DriveCommand(t, posPlatform, ThetaPlatform, myDict['approachPose'],
-                                  myDict.setdefault('driveApproach', {}))
+                                    myDict.setdefault('driveApproach', {}))
         if reached:
-            v, myState = [0., 0., 0.], stateDone    #here the number of your next state instead of the end
+            print("Reached approach pose")
+            myDict['graspPoses'] = GraspPoses(PosObj)  # compute the grasp poses when the platform stands at the approach pose
+            v, myState = [0., 0., 0.], MyStates.Pregrasp    #here the number of your next state instead of the end
+
+    if myState == MyStates.Pregrasp:
+        print("Moving arm to pregrasp pose")
+        print("GraspPoses(PosObj)['pregrasp'] = ", GraspPoses(PosObj)['pregrasp'])
+        TArm = ArmTarget(posPlatform, ThetaPlatform, GraspPoses(PosObj)['pregrasp'])
+        myState = MyStates.GraspObject
+
+    elif myState == MyStates.GraspObject:
+        TArm = ArmTarget(posPlatform, ThetaPlatform, GraspPoses(PosObj)['grasp'])
+        myState = MyStates.CloseGripper
+
+    elif myState == MyStates.CloseGripper:
+        grasp = True
+        myState = MyStates.LiftObject
+
+    elif myState == MyStates.LiftObject:
+        TArm = ArmTarget(posPlatform, ThetaPlatform, GraspPoses(PosObj)['lift'])
+        myState = MyStates.ArmToDrivePose
+
+    elif myState == MyStates.ArmToDrivePose:
+        # set arm in a position that does not collide with the table while driving back to start pose
+        #TArm = ArmTarget(posPlatform, ThetaPlatform, HTtranslate(posPlatform + np.array([0.5, 0., 0.5])))  # lift the arm to a safe height
+        # set arm back to initial positon from datasheet
+        TArm = np.array([
+                            [-0.7071067812, 0.0, 0.7071067812, 0.2124005012],
+                            [ 0.7071067812, 0.0, 0.7071067812, 0.0580390909],
+                            [ 0.0,          1.0, 0.0,          0.5301602145],
+                            [ 0.0,          0.0, 0.0,          1.0],
+                        ])
+        myState = MyStates.DriveToStart
+
+
+    elif myState == MyStates.DriveToStart:                    #a drive state stays until the target is reached
+        #print("Driving back to start pose")
+        v, reached = DriveCommand(t, posPlatform, ThetaPlatform, myDict['startPose'],
+                                    myDict.setdefault('driveReturn', {}))
+        if reached:
+            print("Reached start pose")
+            v, myState = [0., 0., 0.], MyStates.Done    #here the number of your next state instead of the end
+
     #next states: add the name at the top of the file and one 'elif' block here per state, e.g. an arm state
     #(one call: it returns TArm and switches at once; the function is called again when the arm has arrived):
     #elif myState == statePregrasp:
     #    TArm = ArmTarget(posPlatform, ThetaPlatform, <pose T_0,TCP of GraspPoses>)
     #    myState = stateGrasp
     #a gripper state the same with grasp = True instead of TArm
+
+    if myState == MyStates.Done:                            #the last state ends the task
+        v, myState = [0., 0., 0.], MyStates.Done
+
+
     return v, TArm, grasp, myState, myDict
 
 
