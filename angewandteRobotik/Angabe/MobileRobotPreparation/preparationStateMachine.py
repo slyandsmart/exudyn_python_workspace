@@ -271,25 +271,35 @@ def functionStateMachine(t, posPlatform, ThetaPlatform, PosObj, myState, myDict)
     
     if 'startPose' not in myDict:                   #first call: store what you need later
         myDict['startPose'] = [posPlatform[0], posPlatform[1], ThetaPlatform]
+        myDict['approachPosObj'] = np.array(PosObj, dtype=float)    #copy: object position used for the approach pose
         myDict['approachPose'] = ApproachPose(PosObj)
 
+    #object moved before grasping (arm not yet moved): recalculate the approach pose and drive there again
+    if myState in (MyStates.DriveToTable, MyStates.Pregrasp):
+        if np.linalg.norm(np.array(PosObj[:2]) - myDict['approachPosObj'][:2]) > par.positionTolerance:
+            print("Object moved to", PosObj, "-> recalculating approach pose")
+            myDict['approachPosObj'] = np.array(PosObj, dtype=float)
+            myDict['approachPose'] = ApproachPose(PosObj)
+            myDict['driveApproach'] = {}            #restart the drive (new ramp profile / start pose)
+            myState = MyStates.DriveToTable
 
     if myState == MyStates.DriveToTable:                    #a drive state stays until the target is reached
         v, reached = DriveCommand(t, posPlatform, ThetaPlatform, myDict['approachPose'],
                                     myDict.setdefault('driveApproach', {}))
         if reached:
             print("Reached approach pose")
-            myDict['graspPoses'] = GraspPoses(PosObj)  # compute the grasp poses when the platform stands at the approach pose
-            v, myState = [0., 0., 0.], MyStates.Pregrasp    #here the number of your next state instead of the end
+            #no fall-through: the next call checks the (updated) PosObj again before the arm moves
+            v, myState = [0., 0., 0.], MyStates.Pregrasp
 
-    if myState == MyStates.Pregrasp:
+    elif myState == MyStates.Pregrasp:
+        #compute the grasp poses when the platform stands at the approach pose, keep them for the following arm states
+        myDict['graspPoses'] = GraspPoses(PosObj)
         print("Moving arm to pregrasp pose")
-        print("GraspPoses(PosObj)['pregrasp'] = ", GraspPoses(PosObj)['pregrasp'])
-        TArm = ArmTarget(posPlatform, ThetaPlatform, GraspPoses(PosObj)['pregrasp'])
+        TArm = ArmTarget(posPlatform, ThetaPlatform, myDict['graspPoses']['pregrasp'])
         myState = MyStates.GraspObject
 
     elif myState == MyStates.GraspObject:
-        TArm = ArmTarget(posPlatform, ThetaPlatform, GraspPoses(PosObj)['grasp'])
+        TArm = ArmTarget(posPlatform, ThetaPlatform, myDict['graspPoses']['grasp'])
         myState = MyStates.CloseGripper
 
     elif myState == MyStates.CloseGripper:
@@ -297,7 +307,7 @@ def functionStateMachine(t, posPlatform, ThetaPlatform, PosObj, myState, myDict)
         myState = MyStates.LiftObject
 
     elif myState == MyStates.LiftObject:
-        TArm = ArmTarget(posPlatform, ThetaPlatform, GraspPoses(PosObj)['lift'])
+        TArm = ArmTarget(posPlatform, ThetaPlatform, myDict['graspPoses']['lift'])
         myState = MyStates.ArmToDrivePose
 
     elif myState == MyStates.ArmToDrivePose:
